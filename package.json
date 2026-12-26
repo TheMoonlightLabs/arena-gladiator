@@ -1,0 +1,14 @@
+{
+  "name": "arena-gladiator",
+  "version": "0.3.0",
+  "type": "module",
+  "description": "Zero-dependency Node.js 22 Agent Arena CTF & Exploit/Defense toolkit + Cloudflare Worker API.",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test test/test_all.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/TheMoonlightLabs/arena-gladiator"
+  }
+}
