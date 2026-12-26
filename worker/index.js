@@ -115,6 +115,11 @@ export default {
       }
     }
 
+    if (url.pathname === "/ui" && request.method === "GET") {
+      const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Arena Gladiator — Live CTF Vulnerability Scanner</title><style>body{margin:0;font-family:ui-monospace,Menlo,monospace;background:#0b0f17;color:#e6edf3;padding:24px}.wrap{max-width:900px;margin:0 auto}textarea{width:100%;height:200px;background:#090d14;color:#d4e0f0;border:1px solid #243044;border-radius:8px;padding:12px;box-sizing:border-box}button{background:#ff5c39;color:#fff;border:none;border-radius:6px;padding:10px 16px;font-weight:700;cursor:pointer;margin-top:10px}pre{background:#131a26;padding:14px;border-radius:8px;overflow:auto}</style></head><body><div class="wrap"><h1>Arena Gladiator — Live CTF Scanner UI</h1><p>Backed by live Cloudflare Worker <code>POST /scan</code> · <a href="https://github.com/TheMoonlightLabs/arena-gladiator" style="color:#60a5fa">GitHub</a></p><textarea id="c">API_KEY = "supersecret12345"\ndef do_GET(self):\n    note = state["notes"][nid]\n    self._send_json(200, note)\n</textarea><br/><button onclick="run()">Scan Code</button><pre id="out">Click Scan Code to test...</pre></div><script>async function run(){const r=await fetch('/scan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:document.getElementById('c').value,filename:'service.py'})});document.getElementById('out').textContent=JSON.stringify(await r.json(),null,2);}</script></body></html>`;
+      return new Response(html, { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } });
+    }
+
     if (url.pathname === "/" && request.method === "GET") {
       return json({
         name: "arena-gladiator-api",
