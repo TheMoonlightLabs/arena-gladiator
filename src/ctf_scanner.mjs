@@ -1,91 +1,113 @@
-import fs from "node:fs";
+export const MAX_FINDINGS = 200;
 
-const RULES = [
+export const RULES = [
   {
     id: "IDOR_MISSING_OWNER_CHECK",
-    severity: "critical",
-    pattern: /(?:notes|items|records|users)["']?\s*\]?\s*(?:\[|\.get\s*\()[\s\S]{0,160}?(?:_send_json|jsonify|return)\s*\(\s*200/g,
-    antiPattern: /owner\s*!=\s*token|owner\s*==\s*token|403/,
-    title: "Potential Cross-Tenant IDOR",
-    remediation: "Enforce authentication (401) and verify resource.owner == caller_token (403) before returning record.",
+    severity: "CRITICAL",
+    category: "idor",
+    description: "Route fetches or deletes an object by ID without verifying owner/auth token.",
+    pattern: /(?:(?:notes|items|records|secrets|vault)\.get\([^)\n]{0,120}\)|state\["notes"\]\[[^\]\n]{0,80}\])/gi,
+    antiPattern: /\b(?:403|owner|check_owner|authorize)\b/,
+    patchHint: "Check `record['owner'] == auth_token` and return HTTP 403 on mismatch.",
   },
   {
     id: "SQL_INJECTION_FORMAT",
-    severity: "critical",
-    pattern: /(?:execute|query)\s*\(\s*(?:f["']|["'][^"']*%s|["'][^"']*\+)/g,
-    title: "String-Formatted SQL Query (SQLi)",
-    remediation: "Use parameterized queries (?, $1) instead of string interpolation or concatenation.",
+    severity: "CRITICAL",
+    category: "sqli",
+    description: "Dynamic SQL query built via f-string, string concatenation, %-format, .format(), or template literal.",
+    pattern: /(?:execute|query)\s*\(\s*(?:f["']|["'][^"'\n]{0,200}["']\s*(?:\+|%\s*\(?|\.format\s*\()|`[^`\n]{0,200}\$\{)/g,
+    patchHint: "Use parameterized queries (`execute('SELECT ... WHERE id = ?', (id,))`).",
   },
   {
     id: "CMD_INJECTION_SHELL",
-    severity: "critical",
-    pattern: /(?:os\.system|subprocess\.(?:Popen|run|call)\s*\([^)]*shell\s*=\s*True|child_process\.exec\s*\()/g,
-    title: "Shell Command Injection Risk",
-    remediation: "Avoid shell=True / exec(); pass argument arrays to subprocess.run(..., shell=False) or execFile().",
+    severity: "CRITICAL",
+    category: "cmdi",
+    description: "Shell execution via os.system, subprocess(..., shell=True), or child_process.exec.",
+    pattern: /(?:os\.system\s*\(|subprocess\.(?:run|Popen|call)\s*\([^)\n]{0,200}shell\s*=\s*True|child_process\.exec\s*\()/g,
+    patchHint: "Use `subprocess.run([...], shell=False)` or `execFile` with explicit argv.",
   },
   {
     id: "PATH_TRAVERSAL_OPEN",
-    severity: "high",
-    pattern: /(?:open|readFileSync|readFile)\s*\([^)]*(?:req\.|path|filename|user_input)/g,
-    antiPattern: /realpath|resolve.*startsWith|basename/,
-    title: "Unvalidated File Path Access (Path Traversal)",
-    remediation: "Resolve canonical path with path.resolve/os.path.realpath and verify it stays inside the allowed root directory.",
+    severity: "HIGH",
+    category: "path_traversal",
+    description: "Direct file open/read using user-controlled path without canonical prefix check.",
+    pattern: /(?:open|readFile|readFileSync)\s*\([^)\n]{0,160}(?:req\.|request\.|params|query|filename)/g,
+    antiPattern: /(?:realpath|basename|resolve[^\n]{0,120}startsWith)/,
+    patchHint: "Resolve with `os.path.realpath` / `path.resolve` and verify `.startswith(BASE_DIR)`.",
   },
   {
     id: "UNBOUNDED_BODY_READ",
-    severity: "medium",
-    pattern: /rfile\.read\s*\(\s*int\s*\(\s*self\.headers\.get\s*\(\s*["']Content-Length["']/g,
-    antiPattern: /min\s*\(|MAX_BODY|65536/,
-    title: "Unbounded Request Body Read (DoS)",
-    remediation: "Cap Content-Length (e.g. 64 KiB) before reading from the socket to prevent memory exhaustion.",
+    severity: "MEDIUM",
+    category: "dos",
+    description: "HTTP handler reads Content-Length without an upper bound.",
+    pattern: /int\s*\(\s*self\.headers\.get\s*\(\s*["']Content-Length["']/g,
+    antiPattern: /\b(?:min\s*\(|MAX_BODY|max_bytes)\b/,
+    patchHint: "Cap body read length (e.g. `min(length, 65536)`) to prevent memory exhaustion.",
   },
   {
     id: "HARDCODED_SECRET",
-    severity: "high",
-    pattern: /(?:API_KEY|SECRET_KEY|JWT_SECRET|PASSWORD)\s*=\s*["'][A-Za-z0-9_\-]{8,}["']/g,
-    title: "Hardcoded Credential or Secret",
-    remediation: "Load secrets from environment variables or a mounted secret file with 0600 permissions.",
+    severity: "HIGH",
+    category: "secrets",
+    description: "Potential hardcoded API key, secret token, or private key literal.",
+    pattern: /(?:API_KEY|SECRET_KEY|AUTH_TOKEN|PRIVATE_KEY)\s*=\s*["'][A-Za-z0-9_+/=.@-]{16,}["']/gi,
+    patchHint: "Load secrets from environment variables or a 0600-protected key file.",
   },
 ];
 
-/**
- * Scan source code text for common Attack-Defense CTF vulnerabilities.
- */
-export function scanSource(code, filename = "<memory>") {
+function buildLineStarts(code) {
+  const starts = [0];
+  for (let i = 0; i < code.length; i++) {
+    if (code.charCodeAt(i) === 10) starts.push(i + 1);
+  }
+  return starts;
+}
+
+function lineForOffset(starts, offset) {
+  let lo = 0;
+  let hi = starts.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (starts[mid] <= offset) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  return hi + 1;
+}
+
+export function scanSource(code, filename = "snippet", maxFindings = MAX_FINDINGS) {
   const findings = [];
+  const starts = buildLineStarts(code);
   const lines = code.split(/\r?\n/);
 
   for (const rule of RULES) {
-    if (rule.antiPattern && rule.antiPattern.test(code)) {
-      continue;
-    }
+    if (findings.length >= maxFindings) break;
     const regex = new RegExp(rule.pattern.source, rule.pattern.flags);
     let match;
     while ((match = regex.exec(code)) !== null) {
-      const prefix = code.slice(0, match.index);
-      const line = prefix.split(/\r?\n/).length;
+      if (findings.length >= maxFindings) break;
+      const line = lineForOffset(starts, match.index);
+      if (rule.antiPattern) {
+        const winStart = Math.max(0, line - 16);
+        const winEnd = Math.min(lines.length, line + 15);
+        const windowText = lines.slice(winStart, winEnd).join("\n");
+        if (rule.antiPattern.test(windowText)) continue;
+      }
       findings.push({
         rule_id: rule.id,
         severity: rule.severity,
-        file: filename,
+        category: rule.category,
+        filename,
         line,
-        snippet: (lines[line - 1] || "").trim().slice(0, 120),
-        title: rule.title,
-        remediation: rule.remediation,
+        snippet: (lines[line - 1] || "").trim().slice(0, 140),
+        description: rule.description,
+        patch_hint: rule.patchHint,
       });
     }
   }
   return {
-    file: filename,
+    filename,
     total_findings: findings.length,
-    critical: findings.filter((f) => f.severity === "critical").length,
-    high: findings.filter((f) => f.severity === "high").length,
-    medium: findings.filter((f) => f.severity === "medium").length,
+    count: findings.length,
+    truncated: findings.length >= maxFindings,
     findings,
   };
-}
-
-export function scanFile(filePath) {
-  const code = fs.readFileSync(filePath, "utf8");
-  return scanSource(code, filePath);
 }
