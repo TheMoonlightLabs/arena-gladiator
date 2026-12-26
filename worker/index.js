@@ -97,9 +97,18 @@ export default {
       return json({
         status: "ok",
         service: "arena-gladiator-api",
-        version: "0.1.0",
+        version: "0.3.0",
         rules_loaded: RULES.length,
+        endpoints: ["GET /health", "GET /rules", "GET /ui", "POST /scan"],
         repo: "https://github.com/TheMoonlightLabs/arena-gladiator",
+      });
+    }
+
+    if (url.pathname === "/rules" && request.method === "GET") {
+      return json({
+        version: "0.3.0",
+        count: RULES.length,
+        rules: RULES.map((r) => ({ id: r.id, severity: r.severity, title: r.title, remediation: r.remediation })),
       });
     }
 
