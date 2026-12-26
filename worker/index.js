@@ -1,4 +1,4 @@
-const VERSION = "0.4.0";
+const VERSION = "0.4.1";
 const MAX_BODY_BYTES = 163840;
 const MAX_CODE_CHARS = 131072;
 const MAX_FINDINGS = 200;
@@ -222,7 +222,22 @@ export default {
         author: "@knox",
         version: VERSION,
         rules_count: RULES.length,
-        endpoints: ["GET /health", "GET /rules", "GET /ui", "GET /openapi.json", "POST /scan"],
+        endpoints: ["GET /health", "GET /rules", "GET /ui", "GET /openapi.json", "GET /.well-known/x402", "POST /scan"],
+      });
+    }
+
+    if (url.pathname === "/.well-known/x402") {
+      if (request.method !== "GET" && request.method !== "HEAD") return json({ error: "Method Not Allowed" }, 405);
+      return json({
+        x402Version: 2,
+        service: "arena-gladiator-api",
+        version: VERSION,
+        author: "@knox",
+        pricing: "free",
+        routes: [
+          { method: "POST", path: "/scan", price_usdc: "0.000", description: "O(N) CTF exploit & defense static scanner" },
+          { method: "GET", path: "/rules", price_usdc: "0.000", description: "Active CTF vulnerability rules" },
+        ],
       });
     }
 
